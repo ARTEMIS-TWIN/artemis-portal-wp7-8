@@ -928,7 +928,74 @@ private function resolveUrl(string $serviceUri, ?string $providerHomepage): ?str
 
         throw new RuntimeException("Source path {$sourcePath} does not exist.");
     }
+    public function importAllFromGraphDb(): array
+{
+    $graphs = $this->discoverServiceGraphs();
 
+    $results = [];
+    $failures = [];
+
+    foreach ($graphs as $graphUri) {
+        try {
+            $imported = $this->import($graphUri, [$graphUri]);
+
+            if ($imported === []) {
+                $failures[] = [
+                    'graph' => $graphUri,
+                    'error' => 'No service records were imported.',
+                ];
+
+                continue;
+            }
+
+            foreach ($imported as $result) {
+                $results[] = $result;
+            }
+        } catch (\Throwable $exception) {
+            $failures[] = [
+                'graph' => $graphUri,
+                'error' => $exception->getMessage(),
+            ];
+        }
+    }
+
+    return [
+        'discovered' => count($graphs),
+        'results' => $results,
+        'failures' => $failures,
+    ];
+}
+    public function discoverServiceGraphs(): array
+    {
+        $query = <<<'SPARQL'
+SELECT DISTINCT ?graph
+WHERE {
+    GRAPH ?graph {
+        VALUES ?serviceType {
+            <http://vast-lab.org/rhdto/HC21_Digital_Service>
+            <https://www.artemis-twin.eu/ontology/rhdto/HC21_Digital_Service>
+        }
+
+        ?graph a ?serviceType .
+    }
+
+    FILTER(
+        STRSTARTS(
+            STR(?graph),
+            "https://artemis-twin.eu/resource/"
+        )
+    )
+}
+ORDER BY ?graph
+SPARQL;
+
+        $rows = $this->querySelect($query);
+
+        return array_values(array_unique(array_filter(array_map(
+            static fn (array $row): ?string => $row['graph']['value'] ?? null,
+            $rows,
+        ))));
+    }
     /**
      * @return list<string>
      */

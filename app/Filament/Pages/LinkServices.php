@@ -135,7 +135,74 @@ class LinkServices extends Page implements HasForms, HasTable
                 ->send();
         }
     }
+    public function syncServicesFromGraphDb(): void
+    {
+        set_time_limit(0);
 
+        try {
+            $importer = app(\App\Services\ServicesTtlImportService::class);
+
+            $report = $importer->importAllFromGraphDb();
+
+            $importedByOverrides = [];
+
+            foreach ($report['results'] as $result) {
+                $importedByOverrides[$result['id']] = auth()->id();
+            }
+
+            if ($report['discovered'] === 0) {
+                Notification::make()
+                    ->title('No service graphs found in GraphDB')
+                    ->warning()
+                    ->send();
+
+                return;
+            }
+
+            if (count($report['results']) > 0) {
+                $this->syncProjection(
+                    $importedByOverrides,
+                    notify: false
+                );
+
+                $this->resetTable();
+            }
+
+            $imported = count($report['results']);
+            $failed = count($report['failures']);
+
+            $notification = Notification::make()
+                ->title('GraphDB synchronization completed')
+                ->body(
+                    "Discovered: {$report['discovered']}. " .
+                    "Imported: {$imported}. Failed: {$failed}."
+                );
+
+            if ($failed > 0) {
+                $notification->warning();
+
+                foreach ($report['failures'] as $failure) {
+                    \Illuminate\Support\Facades\Log::warning(
+                        'GraphDB service import failed',
+                        $failure
+                    );
+                }
+            } else {
+                $notification->success();
+            }
+
+            $notification->send();
+
+        } catch (Throwable $exception) {
+            report($exception);
+
+            Notification::make()
+                ->title('GraphDB synchronization failed')
+                ->body($exception->getMessage())
+                ->danger()
+                ->send();
+        }
+    }
     public function syncLinkedServices(): void
     {
         try {
@@ -162,13 +229,24 @@ class LinkServices extends Page implements HasForms, HasTable
         return $table
             ->query(ImportedService::query()->with('user'))
             ->defaultSort('imported_at', 'desc')
-            ->headerActions([
-                Action::make('sync')
-                    ->label('Sync from OpenSearch')
-                    ->icon('heroicon-o-arrow-path')
-                    ->color('gray')
-                    ->action(fn () => $this->syncLinkedServices()),
-            ])
+->headerActions([
+    Action::make('syncGraphDb')
+        ->label('Synchronize Services from GraphDB')
+        ->icon('heroicon-o-arrow-path')
+        ->color('primary')
+        ->requiresConfirmation()
+        ->modalHeading('Synchronize Services from GraphDB')
+        ->modalDescription(
+            'Discover and import all individual service graphs from the ARTEMIS Knowledge Base.'
+        )
+        ->action(fn () => $this->syncServicesFromGraphDb()),
+
+    Action::make('sync')
+        ->label('Sync from OpenSearch')
+        ->icon('heroicon-o-arrow-path')
+        ->color('gray')
+        ->action(fn () => $this->syncLinkedServices()),
+])
             ->columns([
                 TextColumn::make('status')
                     ->badge()
